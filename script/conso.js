@@ -45,8 +45,8 @@ function lireCorrections() {
     const m = new Map();
     for (const c of q('SELECT * FROM corrections')) {
         const s = normSerie(c.numero_de_serie);
-        if (!m.has(s)) m.set(s, new Map());
-        m.get(s).set(c.date_compteurs, c);
+        if (!m.has(s)) m.set(s, []);
+        m.get(s).push(c);
     }
     return m;
 }
@@ -72,9 +72,13 @@ function construireHistoriques(releves, corrections) {
     const historiques = new Map();
     for (const [cle, parDate] of machines) {
         const [fournisseur, serie] = [cle.slice(0, cle.indexOf('|')), cle.slice(cle.indexOf('|') + 1)];
-        // Correction sans fournisseur précisé : s'applique à tous
-        const corrs = new Map([...(corrections.get(serie) || new Map())]
-            .filter(([, c]) => !c.fournisseur || c.fournisseur === fournisseur));
+        // Correction sans fournisseur précisé : s'applique à tous ; celle du
+        // fournisseur l'emporte si les deux existent pour le même mois.
+        const corrs = new Map();
+        for (const c of corrections.get(serie) || []) {
+            if (c.fournisseur && c.fournisseur !== fournisseur) continue;
+            if (!corrs.has(c.date_compteurs) || c.fournisseur) corrs.set(c.date_compteurs, c);
+        }
         const dates = [...new Set([...parDate.keys(), ...corrs.keys()])].sort();
         let info = null;
         const pts = [];
@@ -239,6 +243,10 @@ function recalculerConsommation() {
     return { lignes: n, aVerifier };
 }
 
+// Ligne de consommation déjà traitée : relevé corrigé, ou cas validé sans correction
+const SQL_CONSO_TRAITEE = `(c.corrige = 1 OR EXISTS (SELECT 1 FROM verifications v WHERE v.type = 'conso'
+    AND v.fournisseur = c.fournisseur AND v.numero_de_serie = c.numero_de_serie AND v.periode = c.periode))`;
+
 function majBadgeControles() {
     const el = document.getElementById('badge-controles');
     if (!el) return;
@@ -246,7 +254,7 @@ function majBadgeControles() {
     // Seuls les 3 derniers mois calculés sont comptés dans le badge
     const max = q1('SELECT MAX(periode) AS p FROM consommation').p;
     if (!max) { el.textContent = ''; return; }
-    const r = q1(`SELECT COUNT(*) AS n FROM consommation WHERE periode >= ? AND statut IN (${STATUTS_A_VERIFIER.map(() => '?').join(',')})`,
+    const r = q1(`SELECT COUNT(*) AS n FROM consommation c WHERE NOT ${SQL_CONSO_TRAITEE} AND periode >= ? AND statut IN (${STATUTS_A_VERIFIER.map(() => '?').join(',')})`,
         [decalerMois(max, -2), ...STATUTS_A_VERIFIER]);
     el.textContent = r && r.n ? r.n : '';
 }

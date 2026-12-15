@@ -173,13 +173,19 @@ function rendreConso() {
 
 // ------------------------- À vérifier -------------------------
 let periodeControles = '';
+let controlesTraites = false; // afficher aussi les cas déjà corrigés / vérifiés
 
 function vueControles(el) {
     if (baseVide()) return messageBaseVide(el);
     const periodes = periodesConso();
     if (!periodeControles) periodeControles = decalerMois(periodes[0], -2);
-    const lignes = q(`SELECT * FROM consommation WHERE periode >= ? AND statut IN (${STATUTS_A_VERIFIER.map(() => '?').join(',')})
+    const toutes = q(`SELECT c.*, ${SQL_CONSO_TRAITEE} AS traitee,
+                        (SELECT commentaire FROM verifications v WHERE v.type = 'conso' AND v.fournisseur = c.fournisseur
+                           AND v.numero_de_serie = c.numero_de_serie AND v.periode = c.periode) AS verif
+                      FROM consommation c WHERE periode >= ? AND statut IN (${STATUTS_A_VERIFIER.map(() => '?').join(',')})
                       ORDER BY periode DESC, source, numero_de_serie`, [periodeControles, ...STATUTS_A_VERIFIER]);
+    const lignes = controlesTraites ? toutes : toutes.filter(l => !l.traitee);
+    const nbTraitees = toutes.filter(l => l.traitee).length;
     // Machines absentes du dernier relevé de leur lot (retirées ? panne ? non remontées ?)
     const absentes = q(`WITH der AS (SELECT fournisseur, source, MAX(dateCompteurs) AS d FROM kpax GROUP BY fournisseur, source),
                         mach AS (SELECT upper(replace(trim(numero_de_serie),' ','')) AS serie, fournisseur, source, MAX(dateCompteurs) AS d,
@@ -194,7 +200,15 @@ function vueControles(el) {
                                 WHERE length(trim(k.numero_de_serie)) >= 5)
                        SELECT serie, MAX(constructeur) AS constructeur, MAX(modele) AS modele,
                               group_concat(fournisseur || ' (' || source || ', ' || d || ')', ' + ') AS ou
-                       FROM actu GROUP BY serie HAVING COUNT(DISTINCT fournisseur) > 1 ORDER BY serie`);
+                       FROM actu GROUP BY serie HAVING COUNT(DISTINCT fournisseur) > 1 ORDER BY serie`)
+        .map(d => {
+            const v = q1(`SELECT commentaire, le FROM verifications WHERE type = 'double' AND numero_de_serie = ?`, [d.serie]);
+            const c = q1(`SELECT fournisseur, date_compteurs FROM corrections WHERE fournisseur <> ''
+                          AND ${SERIE} = ? ORDER BY cree_le DESC LIMIT 1`, [d.serie]);
+            return { ...d, verif: v, corr: c, traitee: !!(v || c) };
+        });
+    const doublesAffiches = controlesTraites ? doubles : doubles.filter(d => !d.traitee);
+    const nbDoublesTraites = doubles.filter(d => d.traitee).length;
     // Machines signalées déconnectées dans Kpax au dernier relevé (compteur potentiellement figé)
     const deconnectees = colonnesDe('kpax').includes('est_deconnecte') ? q(`
                        WITH der AS (SELECT fournisseur, source, MAX(dateCompteurs) AS d FROM kpax GROUP BY fournisseur, source)
@@ -212,12 +226,20 @@ function vueControles(el) {
         <div class="carte"><div class="row g-2 align-items-end">
             <div class="col-auto"><label class="form-label small">Depuis le mois</label>
             <select class="form-select form-select-sm" onchange="periodeControles=this.value;afficherVue('controles')">${optionsHTML(periodes.map(p => [p, libMois(p)]), periodeControles)}</select></div>
-        </div></div>
-        ${doubles.length ? `<div class="carte border-danger"><h3 class="text-danger"><i class="fas fa-clone me-2"></i>Machines présentes chez les deux fournisseurs</h3>
+            <div class="col-auto"><div class="form-check mb-1">
+                <input class="form-check-input" type="checkbox" id="ctl-traites" ${controlesTraites ? 'checked' : ''}
+                       onchange="controlesTraites=this.checked;afficherVue('controles')">
+                <label class="form-check-label small" for="ctl-traites">Afficher aussi les cas traités (${nf(nbTraitees + nbDoublesTraites)})</label>
+            </div></div>
+        </div>
+        <p class="aide mt-2 mb-0">Un cas disparaît de la liste dès qu'un relevé concerné est corrigé (page de la machine),
+        ou quand vous cliquez sur « vérifié » si aucune correction n'est nécessaire.</p></div>
+        ${doublesAffiches.length ? `<div class="carte border-danger"><h3 class="text-danger"><i class="fas fa-clone me-2"></i>Machines présentes chez les deux fournisseurs</h3>
         ${tableHTML('t-doubles', [
             { k: 'serie', t: 'N° de série', html: lienMachine }, { k: 'constructeur', t: 'Constructeur' }, { k: 'modele', t: 'Modèle' },
             { k: 'ou', t: 'Relevée chez' },
-        ], doubles, { nomFichier: 'machines_deux_fournisseurs' })}
+            { k: 'traitee', t: 'Suivi', export: false, html: suiviDouble },
+        ], doublesAffiches, { nomFichier: 'machines_deux_fournisseurs' })}
         <p class="aide mt-2 mb-0">Même n° de série dans le dernier export SCC et dans le dernier export EMC (profil « Géré ») :
         transfert en cours ou double gestion. Vérifiez qu'elle n'est pas facturée par les deux.</p></div>` : ''}
         <div class="carte"><h3>Consommations inhabituelles</h3>
@@ -228,7 +250,8 @@ function vueControles(el) {
             { k: 'numero_de_serie', t: 'N° de série', html: lienMachine },
             { k: 'volume_pages_mono', t: 'Mono', type: 'n' }, { k: 'volume_pages_couleur', t: 'Couleur', type: 'n' },
             { k: 'detail', t: 'Détail' },
-        ], lignes, { vide: 'Rien à signaler sur la période.', nomFichier: 'a_verifier' })}
+            { k: 'traitee', t: 'Suivi', export: false, html: suiviConso },
+        ], lignes, { vide: nbTraitees ? 'Tous les cas de la période ont été traités.' : 'Rien à signaler sur la période.', nomFichier: 'a_verifier' })}
         <p class="aide mt-2 mb-0"><b>Nouvelle</b> : tout le compteur est compté, vérifier qu'il s'agit bien d'une machine neuve ·
         <b>Relevé manquant</b> : compteur absent, rattrapé au mois suivant · <b>Rattrapage</b> : volume couvrant plusieurs mois ·
         <b>Compteur en baisse</b> : volume mis à 0 · <b>Déplacée</b> : changement ECOLE/EMS.</p></div>
@@ -248,6 +271,22 @@ function vueControles(el) {
             <p class="small">Compteurs lus avec la règle par défaut (<code>total_mono</code> / <code>total_couleur</code>). À valider avec la facture du fournisseur
             (règles modifiables dans <code>script/regles.js</code>).</p>
             <ul class="mb-0">${defaut.map(d => `<li>${esc(d.fournisseur)} · ${esc(d.constructeur || '(vide)')} : ${nf(d.n)} machine(s)</li>`).join('')}</ul></div>` : ''}`;
+}
+
+// Colonne « Suivi » de la page À vérifier
+function suiviConso(l) {
+    const args = `'conso','${esc(l.fournisseur)}','${esc(l.numero_de_serie)}','${esc(l.periode)}'`;
+    if (l.corrige) return '<span class="badge text-bg-success">corrigé</span>';
+    if (l.traitee) return `<span class="badge text-bg-success" title="${esc(l.verif || '')}">vérifié</span>
+        <button class="btn btn-sm btn-link p-0 ms-1" onclick="annulerVerification(${args})">annuler</button>`;
+    return `<button class="btn btn-sm btn-outline-success py-0" title="Aucune correction nécessaire" onclick="marquerVerifie(${args})">vérifié</button>`;
+}
+function suiviDouble(d) {
+    const args = `'double','','${esc(d.serie)}',''`;
+    if (d.verif) return `<span class="badge text-bg-success" title="${esc(d.verif.commentaire || '')}">vérifiée le ${esc(d.verif.le)}</span>
+        <button class="btn btn-sm btn-link p-0 ms-1" onclick="annulerVerification(${args})">annuler</button>`;
+    if (d.corr) return `<span class="badge text-bg-success">corrigée (${esc(d.corr.fournisseur)}, ${esc(libMois(d.corr.date_compteurs))})</span>`;
+    return `<button class="btn btn-sm btn-outline-success py-0" title="Pas de double facturation" onclick="marquerVerifie(${args})">vérifiée</button>`;
 }
 
 // ------------------------- Base de données -------------------------

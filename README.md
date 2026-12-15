@@ -47,6 +47,15 @@ rétablit le calcul initial. Un motif est obligatoire.
 Cas typiques : aligner un index sur celui de la facture, saisir le compteur de départ d'une machine
 qui n'était pas neuve, remplacer un relevé à 0.
 
+Machine présente chez SCC **et** EMC : la fiche affiche un tableau par fournisseur. Le lien « corriger » d'un
+tableau pré-remplit le bon fournisseur ; chaque fournisseur a ses propres corrections (« Les deux fournisseurs »
+applique la même valeur aux deux historiques). Machine « Nouvelle » qui n'était pas neuve : corriger son premier
+relevé (même en gardant le compteur proposé) en fait un point de départ, son compteur n'est plus compté.
+
+Page **À vérifier** : un cas disparaît dès qu'un relevé concerné est corrigé, ou après un clic sur « vérifié »
+quand aucune correction n'est nécessaire. La case « Afficher aussi les cas traités » les fait réapparaître
+(une vérification peut être annulée).
+
 ## Règles de calcul
 
 - Les règles de lecture des compteurs (quel compteur Kpax utiliser selon fournisseur / constructeur / source)

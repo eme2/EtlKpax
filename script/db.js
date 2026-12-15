@@ -70,8 +70,10 @@ function migrer() {
             statut TEXT, detail TEXT, corrige INTEGER DEFAULT 0, date_releve TEXT,
             PRIMARY KEY (fournisseur, numero_de_serie, periode))`);
 
-    // Corrections manuelles : remplacent (ou ajoutent) un relevé de compteur
-    run(`CREATE TABLE IF NOT EXISTS corrections (
+    // Corrections manuelles : remplacent (ou ajoutent) un relevé de compteur.
+    // fournisseur = '' : s'applique à tous ; sinon uniquement à l'historique de ce
+    // fournisseur (machine présente chez SCC et EMC).
+    const SQL_CORRECTIONS = `CREATE TABLE corrections (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             numero_de_serie TEXT NOT NULL,
             date_compteurs TEXT NOT NULL,       -- relevé AAAA-MM concerné
@@ -79,9 +81,28 @@ function migrer() {
             compteur_couleur INTEGER,
             commentaire TEXT,
             cree_le TEXT,
-            UNIQUE (numero_de_serie, date_compteurs))`);
-    // fournisseur concerné (vide = tous) : utile si une machine est chez SCC et EMC
-    if (!colonnesDe('corrections').includes('fournisseur')) run('ALTER TABLE corrections ADD COLUMN fournisseur TEXT');
+            fournisseur TEXT NOT NULL DEFAULT '',
+            UNIQUE (numero_de_serie, date_compteurs, fournisseur))`;
+    if (!tableExiste('corrections')) run(SQL_CORRECTIONS);
+    else if (!/UNIQUE\s*\(\s*numero_de_serie\s*,\s*date_compteurs\s*,\s*fournisseur/i.test(
+        q1("SELECT sql FROM sqlite_master WHERE type='table' AND name='corrections'").sql)) {
+        // Ancienne version : une seule correction par série et par mois, tous fournisseurs confondus
+        const aFour = colonnesDe('corrections').includes('fournisseur');
+        run('ALTER TABLE corrections RENAME TO corrections_old');
+        run(SQL_CORRECTIONS);
+        run(`INSERT INTO corrections (id, numero_de_serie, date_compteurs, compteur_mono, compteur_couleur, commentaire, cree_le, fournisseur)
+             SELECT id, numero_de_serie, date_compteurs, compteur_mono, compteur_couleur, commentaire, cree_le,
+                    ${aFour ? "COALESCE(fournisseur, '')" : "''"} FROM corrections_old`);
+        run('DROP TABLE corrections_old');
+    }
+
+    // Cas de la page « À vérifier » validés sans correction
+    // type 'conso' : ligne de consommation (fournisseur, série, période)
+    // type 'double' : machine présente chez les deux fournisseurs (série seule)
+    run(`CREATE TABLE IF NOT EXISTS verifications (
+            type TEXT NOT NULL, fournisseur TEXT NOT NULL DEFAULT '', numero_de_serie TEXT NOT NULL,
+            periode TEXT NOT NULL DEFAULT '', commentaire TEXT, le TEXT,
+            PRIMARY KEY (type, fournisseur, numero_de_serie, periode))`);
 
     // Objectifs annuels en pages et prix moyen par page
     run(`CREATE TABLE IF NOT EXISTS objectifs (
