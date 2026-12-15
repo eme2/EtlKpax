@@ -14,7 +14,9 @@ const VUES = {
     base: vueBase,
 };
 
+let vueCourante = 'tableau';
 function afficherVue(nom, params = {}) {
+    vueCourante = nom;
     document.querySelectorAll('.nav-vue').forEach(a => a.classList.toggle('active', a.dataset.vue === nom));
     const el = document.getElementById('contenu');
     try {
